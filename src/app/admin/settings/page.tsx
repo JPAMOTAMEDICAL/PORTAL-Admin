@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Clock3,
   FileDigit,
@@ -64,8 +64,14 @@ const initialForm: SettingsRecord = {
 export default function SettingsPage() {
   const session = useMemo(() => loadSession(), []) as Session | null;
   const [form, setForm] = useState<SettingsRecord>(initialForm);
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
   const [testingConnection, setTestingConnection] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -204,6 +210,51 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session?.accessToken) {
+      return;
+    }
+
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      setError("New password and confirmation password must match.");
+      setMessage("");
+      return;
+    }
+
+    setPasswordSaving(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const result = await apiFetch<{ message: string }>(
+        "/auth/change-password",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            currentPassword: passwordForm.currentPassword,
+            newPassword: passwordForm.newPassword,
+          }),
+        },
+        session.accessToken,
+      );
+      setMessage(result.message);
+      setPasswordForm({
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Unable to update your password.",
+      );
+    } finally {
+      setPasswordSaving(false);
+    }
+  }
+
   return (
     <PageScaffold
       title="Settings"
@@ -302,6 +353,52 @@ export default function SettingsPage() {
             {saving ? "Saving..." : "Save Configuration"}
           </ActionButton>
         </div>
+      </Panel>
+
+      <Panel
+        title="Security"
+        description="Change your current password without leaving the settings workspace."
+      >
+        <form className="grid gap-4 md:grid-cols-2" onSubmit={handleChangePassword}>
+          <TextField
+            label="Current Password"
+            type="password"
+            value={passwordForm.currentPassword}
+            onChange={(value) =>
+              setPasswordForm((current) => ({ ...current, currentPassword: value }))
+            }
+          />
+          <TextField
+            label="New Password"
+            type="password"
+            value={passwordForm.newPassword}
+            onChange={(value) =>
+              setPasswordForm((current) => ({ ...current, newPassword: value }))
+            }
+          />
+          <TextField
+            label="Confirm New Password"
+            type="password"
+            value={passwordForm.confirmPassword}
+            onChange={(value) =>
+              setPasswordForm((current) => ({ ...current, confirmPassword: value }))
+            }
+          />
+          <div className="flex items-end">
+            <ActionButton
+              type="submit"
+              disabled={
+                passwordSaving ||
+                !passwordForm.currentPassword ||
+                !passwordForm.newPassword ||
+                !passwordForm.confirmPassword
+              }
+            >
+              <ShieldCheck className="h-4 w-4" />
+              {passwordSaving ? "Updating..." : "Change Password"}
+            </ActionButton>
+          </div>
+        </form>
       </Panel>
     </PageScaffold>
   );

@@ -384,8 +384,8 @@ export default function DashboardPage() {
   });
   const [brandingForm, setBrandingForm] = useState<BrandingConfig>(() => loadBranding());
   const [passwordForm, setPasswordForm] = useState({
-    currentPassword: "SuperAdmin@123",
-    newPassword: "SuperAdmin@123",
+    currentPassword: "",
+    newPassword: "",
   });
   const [offlineCollection, setOfflineCollection] = useState({
     facilityId: "",
