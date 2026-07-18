@@ -34,7 +34,6 @@ type SignupRequest = {
   lga: string;
   rejectionReason?: string | null;
   generatedUsername?: string | null;
-  generatedPassword?: string | null;
 };
 
 type Settings = {
@@ -52,20 +51,28 @@ export default function OnboardingPage() {
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: "",
-    code: "",
     type: "HOSPITAL",
     address: "",
     state: "Lagos",
     city: "Lagos",
+    lga: "",
     contactPerson: "",
     phone: "",
     email: "",
+    password: "",
+    confirmPassword: "",
     useGlobalKgRate: "YES",
     customKgRate: "400",
     fixedMonthlyRate: "50000",
     invoiceCycle: "MONTHLY",
     billingType: "KG_BASED",
     collectionFrequency: "WEEKLY",
+    outstandingBalance: "",
+    previousDebt: "",
+    previousUnpaidInvoice: "",
+    outstandingReason: "",
+    invoiceDueDate: "",
+    outstandingNotes: "",
     notes: "",
   });
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
@@ -145,47 +152,71 @@ export default function OnboardingPage() {
     setMessage(null);
     setError(null);
     try {
-      await apiFetch(
+      const result = await apiFetch<{
+        generatedCode: string;
+        onboardingInvoice?: { invoiceNo: string } | null;
+      }>(
         "/facilities",
         {
           method: "POST",
           body: JSON.stringify({
             name: form.name,
-            code: form.code,
             type: form.type,
             address: form.address,
             city: form.city,
             state: form.state,
+            lga: form.lga,
             contactPerson: form.contactPerson,
             phone: form.phone,
             email: form.email,
+            password: form.password,
+            confirmPassword: form.confirmPassword,
             logoUrl: logoPreview,
             billingType: form.billingType,
             ratePerKg: Number(form.useGlobalKgRate === "YES" ? globalKgRate : form.customKgRate),
             fixedMonthlyRate: Number(form.fixedMonthlyRate),
             invoiceCycle: form.invoiceCycle,
             collectionFrequency: form.collectionFrequency,
+            outstandingBalance: form.outstandingBalance ? Number(form.outstandingBalance) : undefined,
+            previousDebt: form.previousDebt ? Number(form.previousDebt) : undefined,
+            previousUnpaidInvoice: form.previousUnpaidInvoice ? Number(form.previousUnpaidInvoice) : undefined,
+            outstandingReason: form.outstandingReason || undefined,
+            invoiceDueDate: form.invoiceDueDate || undefined,
+            outstandingNotes: form.outstandingNotes || undefined,
+            notes: form.notes || undefined,
           }),
         },
         session.accessToken,
       );
-      setMessage(`Facility ${form.name} onboarded successfully.`);
+      setMessage(
+        result.onboardingInvoice?.invoiceNo
+          ? `Facility ${form.name} onboarded successfully. Facility code ${result.generatedCode} was generated and invoice ${result.onboardingInvoice.invoiceNo} was created.`
+          : `Facility ${form.name} onboarded successfully. Facility code ${result.generatedCode} was generated and login details were emailed automatically.`,
+      );
       setForm({
         name: "",
-        code: "",
         type: "HOSPITAL",
         address: "",
         state: "Lagos",
         city: "Lagos",
+        lga: "",
         contactPerson: "",
         phone: "",
         email: "",
+        password: "",
+        confirmPassword: "",
         useGlobalKgRate: "YES",
         customKgRate: globalKgRate,
         fixedMonthlyRate: "50000",
         invoiceCycle: "MONTHLY",
         billingType: "KG_BASED",
         collectionFrequency: "WEEKLY",
+        outstandingBalance: "",
+        previousDebt: "",
+        previousUnpaidInvoice: "",
+        outstandingReason: "",
+        invoiceDueDate: "",
+        outstandingNotes: "",
         notes: "",
       });
       setLogoPreview(null);
@@ -295,7 +326,9 @@ export default function OnboardingPage() {
               <div className="grid gap-6">
                 <div className="grid gap-4 md:grid-cols-2">
                   <TextField label="Facility Name" value={form.name} onChange={(value) => setForm((current) => ({ ...current, name: value }))} />
-                  <TextField label="Facility Code" value={form.code} onChange={(value) => setForm((current) => ({ ...current, code: value.toUpperCase() }))} />
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+                    Facility code is generated automatically in the format <strong>JPA-ABC-0001</strong> and becomes the official login username.
+                  </div>
                   <SelectField
                     label="Facility Type"
                     value={form.type}
@@ -322,9 +355,12 @@ export default function OnboardingPage() {
                   <TextField label="Address" value={form.address} onChange={(value) => setForm((current) => ({ ...current, address: value }))} />
                   <TextField label="State" value={form.state} onChange={(value) => setForm((current) => ({ ...current, state: value }))} />
                   <TextField label="City" value={form.city} onChange={(value) => setForm((current) => ({ ...current, city: value }))} />
+                  <TextField label="LGA" value={form.lga} onChange={(value) => setForm((current) => ({ ...current, lga: value }))} />
                   <TextField label="Contact Person" value={form.contactPerson} onChange={(value) => setForm((current) => ({ ...current, contactPerson: value }))} />
                   <TextField label="Phone" value={form.phone} onChange={(value) => setForm((current) => ({ ...current, phone: value }))} />
                   <TextField label="Email" type="email" value={form.email} onChange={(value) => setForm((current) => ({ ...current, email: value }))} />
+                  <TextField label="Password" type="password" value={form.password} onChange={(value) => setForm((current) => ({ ...current, password: value }))} />
+                  <TextField label="Confirm Password" type="password" value={form.confirmPassword} onChange={(value) => setForm((current) => ({ ...current, confirmPassword: value }))} />
                 </div>
 
                 <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface-muted)] p-5">
@@ -380,6 +416,49 @@ export default function OnboardingPage() {
                     <div className="rounded-2xl border border-orange-100 bg-orange-50 px-4 py-3 text-sm text-orange-700">
                       Suggested charge options: ₦50,000, ₦100,000, or ₦250,000 depending on contract scope.
                     </div>
+                  </div>
+                </div>
+
+                <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface-muted)] p-5">
+                  <div className="text-base font-semibold text-[var(--foreground)]">Outstanding Balance Setup</div>
+                  <div className="mt-4 grid gap-4 md:grid-cols-2">
+                    <TextField
+                      label="Outstanding Balance"
+                      type="number"
+                      value={form.outstandingBalance}
+                      onChange={(value) => setForm((current) => ({ ...current, outstandingBalance: value }))}
+                    />
+                    <TextField
+                      label="Previous Debt"
+                      type="number"
+                      value={form.previousDebt}
+                      onChange={(value) => setForm((current) => ({ ...current, previousDebt: value }))}
+                    />
+                    <TextField
+                      label="Previous Unpaid Invoice"
+                      type="number"
+                      value={form.previousUnpaidInvoice}
+                      onChange={(value) => setForm((current) => ({ ...current, previousUnpaidInvoice: value }))}
+                    />
+                    <TextField
+                      label="Invoice Due Date"
+                      type="date"
+                      value={form.invoiceDueDate}
+                      onChange={(value) => setForm((current) => ({ ...current, invoiceDueDate: value }))}
+                    />
+                    <TextField
+                      label="Reason"
+                      value={form.outstandingReason}
+                      onChange={(value) => setForm((current) => ({ ...current, outstandingReason: value }))}
+                    />
+                    <TextAreaField
+                      label="Notes"
+                      value={form.outstandingNotes}
+                      onChange={(value) => setForm((current) => ({ ...current, outstandingNotes: value }))}
+                    />
+                  </div>
+                  <div className="mt-4 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-700">
+                    If any amount is entered here, the backend creates an invoice immediately, assigns it to the facility, updates the outstanding balance, and emails the facility automatically.
                   </div>
                 </div>
 
@@ -461,7 +540,7 @@ export default function OnboardingPage() {
                 ) : null}
                 {request.generatedUsername ? (
                   <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-                    Credentials generated: {request.generatedUsername} / {request.generatedPassword}
+                    Login username generated: {request.generatedUsername}
                   </div>
                 ) : null}
               </div>

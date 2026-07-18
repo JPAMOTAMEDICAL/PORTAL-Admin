@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { BarChart3, Building2, Mail, Printer, ReceiptText, ShieldCheck } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useParams } from "next/navigation";
+import { BarChart3, Building2, Mail, Printer, ReceiptText } from "lucide-react";
 import { PageScaffold, TableShell } from "@/components/admin/Scaffold";
-import { ActionButton, Badge, Panel, StatCard } from "@/components/admin/Workflow";
+import { ActionButton, Badge, Modal, Panel, StatCard } from "@/components/admin/Workflow";
 import {
   apiFetch,
   buildPortalAssetUrl,
@@ -13,11 +14,7 @@ import {
   loadSession,
   type Session,
 } from "@/lib/portal";
-import {
-  downloadSimplePdf,
-  printHtmlDocument,
-  sendMail,
-} from "@/lib/admin-workflows";
+import { downloadSimplePdf, printHtmlDocument, sendMail } from "@/lib/admin-workflows";
 
 type Facility = {
   id: string;
@@ -102,10 +99,39 @@ type ServiceMonitoring = {
   lastCollectionDate: string;
 };
 
-export default function FacilityDetail({ params }: { params: { id: string } }) {
+type FinancialAction =
+  | "ADD_OUTSTANDING_BALANCE"
+  | "GENERATE_INVOICE"
+  | "ADJUST_BALANCE"
+  | "WRITE_OFF";
+
+type FinancialActionResult = {
+  balanceBefore: number;
+  balanceAfter: number;
+  performedBy: string;
+  performedAt: string;
+  invoice?: {
+    id: string;
+    invoiceNo: string;
+  } | null;
+};
+
+const EMPTY_VALUE = "Not provided";
+
+export default function FacilityDetail() {
+  const params = useParams<{ id: string }>();
+  const facilityId = useMemo(() => {
+    const raw = params?.id;
+    if (!raw) {
+      return "";
+    }
+
+    return Array.isArray(raw) ? raw[0] ?? "" : raw;
+  }, [params]);
   const session = useMemo(() => loadSession(), []) as Session | null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [facility, setFacility] = useState<Facility | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -116,109 +142,99 @@ export default function FacilityDetail({ params }: { params: { id: string } }) {
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const referenceDate = useMemo(() => new Date(), []);
   const [serviceMonitoring, setServiceMonitoring] = useState<ServiceMonitoring | null>(null);
+  const [financialAction, setFinancialAction] = useState<FinancialAction | null>(null);
+  const [financialBusy, setFinancialBusy] = useState(false);
+  const [financialForm, setFinancialForm] = useState({
+    amount: "",
+    dueDate: nextDate(14),
+    reason: "",
+    description: "",
+    adminPassword: "",
+  });
 
-  useEffect(() => {
-    let mounted = true;
-
-    async function run() {
-      if (!session) {
-        return;
-      }
-
-      setLoading(true);
-      setError(null);
-      try {
-        const [
-          facilityResult,
-          collectionsResult,
-          invoicesResult,
-          timelineResult,
-          serviceMonitoringResult,
-          paymentsResult,
-          receiptsResult,
-          complaintsResult,
-          documentsResult,
-        ] = await Promise.allSettled([
-          apiFetch<Facility>(`/facilities/${params.id}`, undefined, session.accessToken),
-          apiFetch<Collection[]>(`/collections?facilityId=${params.id}`, undefined, session.accessToken),
-          apiFetch<Invoice[]>(`/invoices?facilityId=${params.id}`, undefined, session.accessToken),
-          apiFetch<Timeline>(`/facilities/${params.id}/timeline`, undefined, session.accessToken),
-          apiFetch<ServiceMonitoring>(`/facilities/${params.id}/service-monitoring`, undefined, session.accessToken),
-          apiFetch<Payment[]>(`/payments?facilityId=${params.id}`, undefined, session.accessToken),
-          apiFetch<Payment[]>(`/payments/receipts?facilityId=${params.id}`, undefined, session.accessToken),
-          apiFetch<Complaint[]>(`/complaints?facilityId=${params.id}`, undefined, session.accessToken),
-          apiFetch<FacilityDocument[]>(`/documents?facilityId=${params.id}`, undefined, session.accessToken),
-        ]);
-        if (!mounted) {
-          return;
-        }
-        if (facilityResult.status === "fulfilled") {
-          setFacility(facilityResult.value);
-        } else {
-          throw facilityResult.reason;
-        }
-
-        setCollections(
-          collectionsResult.status === "fulfilled" ? collectionsResult.value : [],
-        );
-        setInvoices(
-          invoicesResult.status === "fulfilled" ? invoicesResult.value : [],
-        );
-        setTimeline(
-          timelineResult.status === "fulfilled" ? timelineResult.value : null,
-        );
-        setServiceMonitoring(
-          serviceMonitoringResult.status === "fulfilled"
-            ? serviceMonitoringResult.value
-            : null,
-        );
-        setPayments(
-          paymentsResult.status === "fulfilled" ? paymentsResult.value : [],
-        );
-        setReceipts(
-          receiptsResult.status === "fulfilled" ? receiptsResult.value : [],
-        );
-        setComplaints(
-          complaintsResult.status === "fulfilled" ? complaintsResult.value : [],
-        );
-        setDocuments(
-          documentsResult.status === "fulfilled" ? documentsResult.value : [],
-        );
-
-        const partialFailures = [
-          collectionsResult,
-          invoicesResult,
-          timelineResult,
-          serviceMonitoringResult,
-          paymentsResult,
-          receiptsResult,
-          complaintsResult,
-          documentsResult,
-        ].filter((result) => result.status === "rejected");
-
-        if (partialFailures.length) {
-          setError("Some facility activity records could not be loaded, but core profile data is available.");
-        }
-      } catch (caught) {
-        if (mounted) {
-          setError(
-            caught instanceof Error
-              ? caught.message
-              : "Unable to load the selected facility profile.",
-          );
-        }
-      } finally {
-        if (mounted) {
-          setLoading(false);
-        }
-      }
+  const loadFacilityData = useCallback(async () => {
+    if (!session) {
+      return;
     }
 
-    void run();
-    return () => {
-      mounted = false;
-    };
-  }, [params.id, session]);
+    if (!facilityId) {
+      setFacility(null);
+      setError("Facility ID is missing from the route.");
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const [
+        facilityResult,
+        collectionsResult,
+        invoicesResult,
+        timelineResult,
+        serviceMonitoringResult,
+        paymentsResult,
+        receiptsResult,
+        complaintsResult,
+        documentsResult,
+      ] = await Promise.allSettled([
+        apiFetch<Facility>(`/facilities/${facilityId}`, undefined, session.accessToken),
+        apiFetch<Collection[]>(`/collections?facilityId=${facilityId}`, undefined, session.accessToken),
+        apiFetch<Invoice[]>(`/invoices?facilityId=${facilityId}`, undefined, session.accessToken),
+        apiFetch<Timeline>(`/facilities/${facilityId}/timeline`, undefined, session.accessToken),
+        apiFetch<ServiceMonitoring>(`/facilities/${facilityId}/service-monitoring`, undefined, session.accessToken),
+        apiFetch<Payment[]>(`/payments?facilityId=${facilityId}`, undefined, session.accessToken),
+        apiFetch<Payment[]>(`/payments/receipts?facilityId=${facilityId}`, undefined, session.accessToken),
+        apiFetch<Complaint[]>(`/complaints?facilityId=${facilityId}`, undefined, session.accessToken),
+        apiFetch<FacilityDocument[]>(`/documents?facilityId=${facilityId}`, undefined, session.accessToken),
+      ]);
+
+      if (facilityResult.status === "fulfilled") {
+        setFacility(facilityResult.value);
+      } else {
+        throw facilityResult.reason;
+      }
+
+      setCollections(collectionsResult.status === "fulfilled" ? collectionsResult.value : []);
+      setInvoices(invoicesResult.status === "fulfilled" ? invoicesResult.value : []);
+      setTimeline(timelineResult.status === "fulfilled" ? timelineResult.value : null);
+      setServiceMonitoring(
+        serviceMonitoringResult.status === "fulfilled" ? serviceMonitoringResult.value : null,
+      );
+      setPayments(paymentsResult.status === "fulfilled" ? paymentsResult.value : []);
+      setReceipts(receiptsResult.status === "fulfilled" ? receiptsResult.value : []);
+      setComplaints(complaintsResult.status === "fulfilled" ? complaintsResult.value : []);
+      setDocuments(documentsResult.status === "fulfilled" ? documentsResult.value : []);
+
+      const partialFailures = [
+        collectionsResult,
+        invoicesResult,
+        timelineResult,
+        serviceMonitoringResult,
+        paymentsResult,
+        receiptsResult,
+        complaintsResult,
+        documentsResult,
+      ].filter((result) => result.status === "rejected");
+
+      if (partialFailures.length > 0) {
+        setError("Some facility activity records could not be loaded, but the core profile is available.");
+      }
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "Unable to load the selected facility profile.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [facilityId, session]);
+
+  useEffect(() => {
+    void loadFacilityData();
+  }, [loadFacilityData]);
 
   const dailyKg = collections
     .filter((item) => new Date(item.collectionTime).toDateString() === referenceDate.toDateString())
@@ -235,6 +251,8 @@ export default function FacilityDetail({ params }: { params: { id: string } }) {
 
   const complaintCount = complaints.length;
   const documentCount = documents.length;
+
+  const paymentHistoryId = "payments-history";
 
   function downloadInvoice(invoice: Invoice) {
     downloadSimplePdf(
@@ -279,9 +297,9 @@ export default function FacilityDetail({ params }: { params: { id: string } }) {
     downloadSimplePdf(
       `${facility?.name ?? "Facility"} Full Report`,
       [
-        `Facility: ${facility?.name ?? "N/A"}`,
-        `Code: ${facility?.code ?? "N/A"}`,
-        `Outstanding Balance: ${formatCurrency(facility?.outstandingBalance)}`,
+        `Facility: ${displayText(facility?.name)}`,
+        `Code: ${displayText(facility?.code)}`,
+        `Outstanding Balance: ${facility ? formatCurrency(facility.outstandingBalance) : EMPTY_VALUE}`,
         `Daily KG: ${dailyKg}`,
         `Weekly KG: ${weeklyKg}`,
         `Monthly KG: ${monthlyKg}`,
@@ -306,6 +324,65 @@ export default function FacilityDetail({ params }: { params: { id: string } }) {
     );
   }
 
+  function openFinancialAction(action: FinancialAction) {
+    setFinancialAction(action);
+    setFinancialForm({
+      amount: "",
+      dueDate: nextDate(14),
+      reason: "",
+      description: "",
+      adminPassword: "",
+    });
+  }
+
+  async function handleFinancialAction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || !facilityId || !financialAction) {
+      return;
+    }
+
+    setFinancialBusy(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      const result = await apiFetch<FinancialActionResult>(
+        `/facilities/${facilityId}/financial-actions`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            action: financialAction,
+            amount: Number(financialForm.amount),
+            dueDate:
+              financialAction === "WRITE_OFF"
+                ? undefined
+                : financialForm.dueDate || undefined,
+            reason: financialForm.reason,
+            description: financialForm.description || undefined,
+            adminPassword: financialForm.adminPassword,
+          }),
+        },
+        session.accessToken,
+      );
+
+      setMessage(
+        result.invoice?.invoiceNo
+          ? `${labelForFinancialAction(financialAction)} completed by ${result.performedBy}. Invoice ${result.invoice.invoiceNo} was created.`
+          : `${labelForFinancialAction(financialAction)} completed by ${result.performedBy}.`,
+      );
+      setFinancialAction(null);
+      await loadFacilityData();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Financial action failed.");
+    } finally {
+      setFinancialBusy(false);
+    }
+  }
+
+  function jumpToPaymentHistory() {
+    document.getElementById(paymentHistoryId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   return (
     <PageScaffold
       title={facility ? `${facility.name} Profile` : "Facility Profile"}
@@ -328,17 +405,43 @@ export default function FacilityDetail({ params }: { params: { id: string } }) {
         </div>
       }
     >
+      {message ? (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+          {message}
+        </div>
+      ) : null}
       {error ? (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           {error}
         </div>
       ) : null}
+
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Current Balance" value={formatCurrency(facility?.outstandingBalance)} tone="red" icon={<ReceiptText className="h-4 w-4" />} />
+        <StatCard label="Current Balance" value={facility ? formatCurrency(facility.outstandingBalance) : EMPTY_VALUE} tone="red" icon={<ReceiptText className="h-4 w-4" />} />
         <StatCard label="Daily KG" value={String(dailyKg)} tone="green" icon={<BarChart3 className="h-4 w-4" />} />
         <StatCard label="Weekly KG" value={String(weeklyKg)} tone="orange" icon={<BarChart3 className="h-4 w-4" />} />
         <StatCard label="Monthly KG" value={String(monthlyKg)} tone="neutral" icon={<BarChart3 className="h-4 w-4" />} />
       </section>
+
+      <Panel title="Financial Actions" description="Create invoices, add balances, and record controlled financial adjustments with password confirmation and audit tracking.">
+        <div className="flex flex-wrap gap-3">
+          <ActionButton onClick={() => openFinancialAction("ADD_OUTSTANDING_BALANCE")} disabled={!facility}>
+            Add Outstanding Balance
+          </ActionButton>
+          <ActionButton tone="secondary" onClick={() => openFinancialAction("GENERATE_INVOICE")} disabled={!facility}>
+            Generate Invoice
+          </ActionButton>
+          <ActionButton tone="ghost" onClick={() => openFinancialAction("ADJUST_BALANCE")} disabled={!facility}>
+            Adjust Balance
+          </ActionButton>
+          <ActionButton tone="ghost" onClick={() => openFinancialAction("WRITE_OFF")} disabled={!facility}>
+            Write Off
+          </ActionButton>
+          <ActionButton tone="ghost" onClick={jumpToPaymentHistory}>
+            Payment History
+          </ActionButton>
+        </div>
+      </Panel>
 
       <section className="grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
         <Panel title="Facility Information" description="Identity, location, and primary contact details.">
@@ -354,17 +457,17 @@ export default function FacilityDetail({ params }: { params: { id: string } }) {
             </InfoCard>
             <InfoCard label="Status">
               <Badge
-                label={facility?.status ?? "N/A"}
+                label={displayText(facility?.status)}
                 tone={facility?.status === "ACTIVE" ? "green" : facility?.status === "PENDING" ? "orange" : "red"}
               />
             </InfoCard>
-            <InfoCard label="Name">{facility?.name ?? "N/A"}</InfoCard>
-            <InfoCard label="Code">{facility?.code ?? "N/A"}</InfoCard>
-            <InfoCard label="Address">{facility?.address ?? "N/A"}</InfoCard>
-            <InfoCard label="Location">{[facility?.city, facility?.state].filter(Boolean).join(", ") || "N/A"}</InfoCard>
-            <InfoCard label="Contact Person">{facility?.contactPerson ?? "N/A"}</InfoCard>
-            <InfoCard label="Phone">{facility?.phone ?? "N/A"}</InfoCard>
-            <InfoCard label="Email">{facility?.email ?? "N/A"}</InfoCard>
+            <InfoCard label="Name">{displayText(facility?.name)}</InfoCard>
+            <InfoCard label="Code">{displayText(facility?.code)}</InfoCard>
+            <InfoCard label="Address">{displayText(facility?.address)}</InfoCard>
+            <InfoCard label="Location">{displayLocation(facility?.city, facility?.state)}</InfoCard>
+            <InfoCard label="Contact Person">{displayText(facility?.contactPerson)}</InfoCard>
+            <InfoCard label="Phone">{displayText(facility?.phone)}</InfoCard>
+            <InfoCard label="Email">{displayText(facility?.email)}</InfoCard>
             <InfoCard label="Collection Schedule">{formatEnumLabel(facility?.collectionFrequency)}</InfoCard>
           </div>
         </Panel>
@@ -373,14 +476,14 @@ export default function FacilityDetail({ params }: { params: { id: string } }) {
           <div className="grid gap-4 md:grid-cols-2">
             <InfoCard label="Billing Type">{formatEnumLabel(facility?.billingType)}</InfoCard>
             <InfoCard label="Monthly Fixed Fee">{formatOptionalCurrency(facility?.fixedMonthlyRate)}</InfoCard>
-            <InfoCard label="KG Rate">{facility?.ratePerKg == null ? "N/A" : `${formatCurrency(facility.ratePerKg)} / KG`}</InfoCard>
-            <InfoCard label="Invoice Cycle">{facility?.invoiceCycle ?? "MONTHLY"}</InfoCard>
-            <InfoCard label="Current Balance">{formatCurrency(facility?.outstandingBalance)}</InfoCard>
-            <InfoCard label="Outstanding Balance">{formatCurrency(facility?.outstandingBalance)}</InfoCard>
-            <InfoCard label="SLA Score">{serviceMonitoring ? `${serviceMonitoring.slaScore}%` : "N/A"}</InfoCard>
+            <InfoCard label="KG Rate">{facility?.ratePerKg == null ? EMPTY_VALUE : `${formatCurrency(facility.ratePerKg)} / KG`}</InfoCard>
+            <InfoCard label="Invoice Cycle">{formatEnumLabel(facility?.invoiceCycle)}</InfoCard>
+            <InfoCard label="Current Balance">{facility ? formatCurrency(facility.outstandingBalance) : EMPTY_VALUE}</InfoCard>
+            <InfoCard label="Outstanding Balance">{facility ? formatCurrency(facility.outstandingBalance) : EMPTY_VALUE}</InfoCard>
+            <InfoCard label="SLA Score">{serviceMonitoring ? `${serviceMonitoring.slaScore}%` : EMPTY_VALUE}</InfoCard>
             <InfoCard label="Service Status">
               <Badge
-                label={serviceMonitoring?.serviceStatus ?? "N/A"}
+                label={displayText(serviceMonitoring?.serviceStatus)}
                 tone={serviceMonitoring?.serviceStatus === "GREEN" ? "green" : serviceMonitoring?.serviceStatus === "AMBER" ? "orange" : "red"}
               />
             </InfoCard>
@@ -471,7 +574,7 @@ export default function FacilityDetail({ params }: { params: { id: string } }) {
         />
       </Panel>
 
-      <section className="grid gap-6 xl:grid-cols-2">
+      <section id={paymentHistoryId} className="grid gap-6 xl:grid-cols-2">
         <Panel title="Receipts & Payment History" description="Verified payments, receipt numbers, and settlement trail for this facility.">
           <div className="mb-4 grid gap-4 md:grid-cols-3">
             <StatCard label="Payments" value={String(payments.length)} tone="green" />
@@ -527,13 +630,95 @@ export default function FacilityDetail({ params }: { params: { id: string } }) {
           </div>
         </Panel>
       </section>
+
+      <Modal
+        open={Boolean(financialAction)}
+        title={financialAction ? labelForFinancialAction(financialAction) : "Financial action"}
+        description="Every financial change requires a reason, admin password confirmation, and a recorded audit trail."
+        onClose={() => !financialBusy && setFinancialAction(null)}
+        footer={
+          <>
+            <ActionButton tone="ghost" onClick={() => setFinancialAction(null)} disabled={financialBusy}>
+              Cancel
+            </ActionButton>
+            <ActionButton
+              disabled={financialBusy}
+              onClick={() =>
+                (
+                  document.getElementById("facility-financial-action-form") as HTMLFormElement | null
+                )?.requestSubmit()
+              }
+            >
+              {financialBusy ? "Processing..." : "Confirm Action"}
+            </ActionButton>
+          </>
+        }
+      >
+        <form id="facility-financial-action-form" className="grid gap-4 md:grid-cols-2" onSubmit={handleFinancialAction}>
+          <label className="grid gap-2 text-sm text-[var(--foreground)]">
+            <span className="font-medium">
+              {financialAction === "ADJUST_BALANCE"
+                ? "Amount (positive adds, negative reduces)"
+                : "Amount"}
+            </span>
+            <input
+              type="number"
+              step="0.01"
+              value={financialForm.amount}
+              onChange={(event) => setFinancialForm((current) => ({ ...current, amount: event.target.value }))}
+              className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 outline-none focus:border-[#0B5D3B] focus:ring-4 focus:ring-emerald-100"
+              required
+            />
+          </label>
+          <label className="grid gap-2 text-sm text-[var(--foreground)]">
+            <span className="font-medium">Due Date</span>
+            <input
+              type="date"
+              value={financialForm.dueDate}
+              disabled={financialAction === "WRITE_OFF"}
+              onChange={(event) => setFinancialForm((current) => ({ ...current, dueDate: event.target.value }))}
+              className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 outline-none focus:border-[#0B5D3B] focus:ring-4 focus:ring-emerald-100 disabled:bg-slate-100"
+              required={financialAction !== "WRITE_OFF"}
+            />
+          </label>
+          <label className="grid gap-2 text-sm text-[var(--foreground)] md:col-span-2">
+            <span className="font-medium">Reason</span>
+            <input
+              type="text"
+              value={financialForm.reason}
+              onChange={(event) => setFinancialForm((current) => ({ ...current, reason: event.target.value }))}
+              className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 outline-none focus:border-[#0B5D3B] focus:ring-4 focus:ring-emerald-100"
+              required
+            />
+          </label>
+          <label className="grid gap-2 text-sm text-[var(--foreground)] md:col-span-2">
+            <span className="font-medium">Description</span>
+            <textarea
+              value={financialForm.description}
+              onChange={(event) => setFinancialForm((current) => ({ ...current, description: event.target.value }))}
+              className="min-h-[120px] rounded-2xl border border-[var(--border)] bg-white px-4 py-3 outline-none focus:border-[#0B5D3B] focus:ring-4 focus:ring-emerald-100"
+              placeholder="Add any supporting details that should be captured in the audit trail."
+            />
+          </label>
+          <label className="grid gap-2 text-sm text-[var(--foreground)] md:col-span-2">
+            <span className="font-medium">Admin Password Confirmation</span>
+            <input
+              type="password"
+              value={financialForm.adminPassword}
+              onChange={(event) => setFinancialForm((current) => ({ ...current, adminPassword: event.target.value }))}
+              className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 outline-none focus:border-[#0B5D3B] focus:ring-4 focus:ring-emerald-100"
+              required
+            />
+          </label>
+        </form>
+      </Modal>
     </PageScaffold>
   );
 }
 
 function formatEnumLabel(value?: string | null) {
   if (!value) {
-    return "N/A";
+    return EMPTY_VALUE;
   }
 
   return value.replaceAll("_", " ");
@@ -541,10 +726,44 @@ function formatEnumLabel(value?: string | null) {
 
 function formatOptionalCurrency(value?: number | string | null) {
   if (value == null || value === "") {
-    return "N/A";
+    return EMPTY_VALUE;
   }
 
   return formatCurrency(value);
+}
+
+function displayText(value?: string | null) {
+  if (!value || !value.trim()) {
+    return EMPTY_VALUE;
+  }
+
+  return value;
+}
+
+function displayLocation(city?: string | null, state?: string | null) {
+  const location = [city, state].filter((value) => value && value.trim()).join(", ");
+  return location || EMPTY_VALUE;
+}
+
+function labelForFinancialAction(action: FinancialAction) {
+  switch (action) {
+    case "ADD_OUTSTANDING_BALANCE":
+      return "Add Outstanding Balance";
+    case "GENERATE_INVOICE":
+      return "Generate Invoice";
+    case "ADJUST_BALANCE":
+      return "Adjust Balance";
+    case "WRITE_OFF":
+      return "Write Off";
+    default:
+      return "Financial Action";
+  }
+}
+
+function nextDate(days: number) {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
 function InfoCard({ label, children }: { label: string; children: React.ReactNode }) {

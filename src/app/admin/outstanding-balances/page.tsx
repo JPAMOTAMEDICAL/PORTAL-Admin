@@ -19,6 +19,10 @@ import { apiFetch, formatCurrency, formatDateTime, loadSession, type Session } f
 type AccountSummary = {
   facilityId: string;
   facilityName: string;
+  facilityCode?: string;
+  contactPerson?: string | null;
+  email?: string | null;
+  phone?: string | null;
   outstandingAmount: number;
   openInvoices: number;
   totalPaid: number;
@@ -85,10 +89,11 @@ export default function OutstandingBalancesPage() {
       `${account.facilityName} Statement`,
       [
         `Facility: ${account.facilityName}`,
+        `Facility code: ${account.facilityCode ?? "Not provided"}`,
         `Outstanding: ${formatCurrency(account.outstandingAmount)}`,
         `Open Invoices: ${String(account.openInvoices)}`,
-        `Last Payment: ${account.lastPayment ? formatDateTime(account.lastPayment) : "N/A"}`,
-        `Last Visit: ${account.lastVisit ? formatDateTime(account.lastVisit) : "N/A"}`,
+        `Last Payment: ${account.lastPayment ? formatDateTime(account.lastPayment) : "Not provided"}`,
+        `Last Visit: ${account.lastVisit ? formatDateTime(account.lastVisit) : "Not provided"}`,
         `Risk Level: ${account.riskLevel}`,
       ],
       `${account.facilityName.replaceAll(" ", "-").toLowerCase()}-statement.pdf`,
@@ -151,25 +156,41 @@ export default function OutstandingBalancesPage() {
             account.facilityName,
             formatCurrency(account.outstandingAmount),
             String(account.openInvoices),
-            account.lastPayment ? formatDateTime(account.lastPayment) : "N/A",
-            account.lastVisit ? formatDateTime(account.lastVisit) : "N/A",
+            account.lastPayment ? formatDateTime(account.lastPayment) : "Not provided",
+            account.lastVisit ? formatDateTime(account.lastVisit) : "Not provided",
             account.riskLevel,
             account.followUpStatus,
             <div key={account.facilityId} className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setSelectedAccount(account)} className="text-sm font-medium text-[#0B5D3B] hover:underline">
                 Open Account
               </button>
-              <button type="button" onClick={() => (window.location.href = "tel:+2340000000000")} className="text-sm font-medium text-slate-700 hover:underline">
+              <button
+                type="button"
+                onClick={() => {
+                  if (account.phone) {
+                    window.location.href = `tel:${account.phone}`;
+                  }
+                }}
+                disabled={!account.phone}
+                className="text-sm font-medium text-slate-700 hover:underline disabled:cursor-not-allowed disabled:text-slate-400"
+              >
                 Call Facility
               </button>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  if (account.email) {
+                    window.location.href = `mailto:${account.email}?subject=${encodeURIComponent(
+                      `${account.facilityName} outstanding statement`,
+                    )}`;
+                    return;
+                  }
+
                   sendMail(
                     `${account.facilityName} outstanding statement`,
                     `Outstanding balance: ${formatCurrency(account.outstandingAmount)}\nOpen invoices: ${account.openInvoices}`,
-                  )
-                }
+                  );
+                }}
                 className="text-sm font-medium text-orange-600 hover:underline"
               >
                 Send Reminder
@@ -192,8 +213,10 @@ export default function OutstandingBalancesPage() {
             <div className="grid gap-4 md:grid-cols-2">
               <MiniTile label="Outstanding Amount" value={formatCurrency(selectedAccount.outstandingAmount)} />
               <MiniTile label="Open Invoices" value={String(selectedAccount.openInvoices)} />
-              <MiniTile label="Last Payment" value={selectedAccount.lastPayment ? formatDateTime(selectedAccount.lastPayment) : "N/A"} />
-              <MiniTile label="Last Visit" value={selectedAccount.lastVisit ? formatDateTime(selectedAccount.lastVisit) : "N/A"} />
+              <MiniTile label="Last Payment" value={selectedAccount.lastPayment ? formatDateTime(selectedAccount.lastPayment) : "Not provided"} />
+              <MiniTile label="Last Visit" value={selectedAccount.lastVisit ? formatDateTime(selectedAccount.lastVisit) : "Not provided"} />
+              <MiniTile label="Finance Contact" value={selectedAccount.contactPerson || "Not provided"} />
+              <MiniTile label="Contact Phone" value={selectedAccount.phone || "Not provided"} />
             </div>
             <div className="flex flex-wrap gap-3">
               <ActionButton onClick={() => downloadStatement(selectedAccount)}>
@@ -206,17 +229,32 @@ export default function OutstandingBalancesPage() {
               </ActionButton>
               <ActionButton
                 tone="ghost"
-                onClick={() =>
+                onClick={() => {
+                  if (selectedAccount.email) {
+                    window.location.href = `mailto:${selectedAccount.email}?subject=${encodeURIComponent(
+                      `${selectedAccount.facilityName} statement`,
+                    )}`;
+                    return;
+                  }
+
                   sendMail(
                     `${selectedAccount.facilityName} statement`,
                     `Outstanding amount: ${formatCurrency(selectedAccount.outstandingAmount)}`,
-                  )
-                }
+                  );
+                }}
               >
                 <Mail className="h-4 w-4" />
                 Email Statement
               </ActionButton>
-              <ActionButton tone="ghost" onClick={() => (window.location.href = "tel:+2340000000000")}>
+              <ActionButton
+                tone="ghost"
+                onClick={() => {
+                  if (selectedAccount.phone) {
+                    window.location.href = `tel:${selectedAccount.phone}`;
+                  }
+                }}
+                disabled={!selectedAccount.phone}
+              >
                 <Phone className="h-4 w-4" />
                 Call Facility
               </ActionButton>
